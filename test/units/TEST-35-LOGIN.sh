@@ -1042,7 +1042,7 @@ background_at_return() {
 
 testcase_background() {
 
-    local uid TRANSIENTUNIT0 TRANSIENTUNIT1 TRANSIENTUNIT2
+    local uid ts TRANSIENTUNIT0 TRANSIENTUNIT1 TRANSIENTUNIT2
 
     uid=$(id -u logind-test-user)
 
@@ -1076,6 +1076,16 @@ EOF
     (! systemctl is-active user@"$uid".service )
 
     systemctl stop "$TRANSIENTUNIT0"
+
+    # If we didn't register a session, then we shouldn't try to release one either, even if a session ID is set in
+    # the environment. Let the payload exit on its own here, since (sd-pam) only closes the PAM session if the
+    # payload is gone by the time it gets SIGTERM. Look only at messages logged via syslog(), as PAM modules do, so
+    # that we don't match our own "set -x" output.
+    ts="$(date '+%F %T')"
+    systemd-run --wait -p PAMName="$PAMSERVICE" -p "Environment=XDG_SESSION_CLASS=none XDG_SESSION_ID=bogus" -p Type=exec -p User=logind-test-user true
+    journalctl --sync
+    journalctl -b --since="$ts" _TRANSPORT=syslog | grep -F "pam_systemd($PAMSERVICE:session): pam-systemd: shutting down..." >/dev/null
+    (! journalctl -b --since="$ts" _TRANSPORT=syslog | grep -E "ReleaseSession (varlink call|failed)|Failed to release session" >/dev/null)
 
     systemd-run -u "$TRANSIENTUNIT1" -p PAMName="$PAMSERVICE" -p "Environment=XDG_SESSION_CLASS=background-light" -p Type=exec -p User=logind-test-user sleep infinity
 
